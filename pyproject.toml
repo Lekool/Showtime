@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "curtaincall"
+version = "0.1.0"
+description = "Compliant, low-touch Broadway Lottery & Discount Ticket Acquisition Agent"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pydantic>=2.8.0",
+    "pydantic-settings>=2.4.0",
+    "httpx>=0.27.0",
+    "beautifulsoup4>=4.12.0",
+    "apscheduler>=3.10.4,<4.0.0",
+    "jinja2>=3.1.4",
+    "click>=8.1.7",
+    "mcp>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.scripts]
+curtaincall = "curtaincall.cli:main"
+curtaincall-mcp = "curtaincall.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/curtaincall"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

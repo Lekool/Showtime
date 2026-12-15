@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CurtainCall · /go</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%23f5c451'/></svg>" />
+  <link rel="stylesheet" href="/static/go.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="marquee-dot" aria-hidden="true"></span>
+        <span>CurtainCall</span>
+        <span class="badge-sub">/go</span>
+      </div>
+      {% if authenticated %}
+      <button id="refresh-btn" class="btn btn-ghost btn-sm" type="button">Refresh Catalog</button>
+      {% endif %}
+    </header>
+
+    {% if not authenticated %}
+    <section class="card auth-card">
+      <h1>Enter Access Token</h1>
+      <p class="muted">Single-card action sheet for matched Broadway lotteries &amp; 60-minute win alerts.</p>
+      {% if login_error %}
+      <div class="alert-inline">{{ login_error }}</div>
+      {% endif %}
+      <form method="post" action="/go/login" class="auth-form">
+        <input type="password" name="token" placeholder="APP_SECRET_TOKEN" required autofocus />
+        <button type="submit" class="btn btn-gold">Unlock /go</button>
+      </form>
+    </section>
+    {% else %}
+
+    {% if policy_pills %}
+    <section class="pill-strip" aria-label="Active schedule rules">
+      {% for pill in policy_pills %}
+      <span class="rule-pill">{{ pill }}</span>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if slate.active_alerts %}
+    <section class="alerts-stack" aria-label="Urgent claim alerts">
+      {% for alert in slate.active_alerts %}
+      <article class="win-banner {% if alert.event_type.value == 'VERIFY_EMAIL' %}banner-verify{% endif %}" data-alert-id="{{ alert.id }}">
+        <div class="win-head">
+          <span class="win-pill">
+            {% if alert.event_type.value == 'VERIFY_EMAIL' %}VERIFY EMAIL{% elif alert.event_type.value == 'WAITLIST' %}WAITLIST{% else %}YOU WON{% endif %}
+          </span>
+          {% if alert.expires_at %}
+          <span class="countdown" data-expires-at="{{ alert.expires_at.isoformat() }}">calculating…</span>
+          {% endif %}
+        </div>
+        <h2 class="win-title">{{ alert.show_title or alert.platform.value.replace('_', ' ')|title }}</h2>
+        <p class="win-sub">{{ alert.subject }}</p>
+        <div class="win-actions">
+          {% if alert.claim_url %}
+          <a href="{{ alert.claim_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-claim">
+            {% if alert.event_type.value == 'VERIFY_EMAIL' %}Verify Entry Now ↗{% else %}Claim Tickets Now ↗{% endif %}
+          </a>
+          {% endif %}
+          <button class="btn btn-ack" data-ack-id="{{ alert.id }}" data-ack-status="claimed" type="button">✓ Claimed</button>
+          <button class="btn btn-ghost" data-ack-id="{{ alert.id }}" data-ack-status="passed" type="button">Pass</button>
+        </div>
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    <section class="section">
+      <div class="section-head">
+        <h2>Open Now</h2>
+        <span class="count-pill">{{ slate.open_now|length }}</span>
+      </div>
+
+      {% if slate.open_now %}
+      <div class="cards" id="open-cards">
+        {% for item in slate.open_now %}
+        {% set o = item.opportunity %}
+        <article class="card show-card {% if item.closes_within_60m %}card-urgent{% endif %}" data-opp-id="{{ o.id }}">
+          <div class="card-top">
+            <div>
+              <div class="badges">
+                <span class="plat-badge">{{ o.platform.value.replace('_', ' ')|title }}</span>
+                {% if item.tier.value == 'must_see' %}
+                <span class="tier-badge tier-must">Must-See</span>
+                {% elif item.tier.value == 'high' %}
+                <span class="tier-badge tier-high">High</span>
+                {% endif %}
+                {% if o.closing_date %}
+                <span class="close-badge">Closes {{ o.closing_date.strftime('%b %d') }}</span>
+                {% endif %}
+                {% if o.special_name %}
+                <span class="flash-badge">{{ o.special_name }}</span>
+                {% endif %}
+              </div>
+              <h3>{{ o.show_title }}</h3>
+              <p class="meta">
+                {{ o.curtain_at.astimezone(now_et.tzinfo).strftime('%a %b %d · %I:%M %p ET') }}
+                {% if o.theater %} · {{ o.theater }}{% endif %}
+              </p>
+            </div>
+            <div class="price-col">
+              <span class="price">{{ o.price_display or '$—' }}</span>
+              <span class="tix">{{ item.tickets_requested }} tix</span>
+            </div>
+          </div>
+
+          <div class="card-mid">
+            <span class="window-timer" data-expires-at="{{ o.window_close_at.isoformat() }}">Closes soon</span>
+            {% if item.warnings %}
+            {% for w in item.warnings %}
+            <p class="warn-note">⚠ {{ w }}</p>
+            {% endfor %}
+            {% endif %}
+          </div>
+
+          <div class="card-actions">
+            <a href="{{ o.entry_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-gold">Open Entry ↗</a>
+            <button class="btn btn-ok" data-entry-id="{{ o.id }}" data-entry-status="entered" type="button">✓ Entered</button>
+            <button class="btn btn-ghost" data-entry-id="{{ o.id }}" data-entry-status="skipped" type="button">Skip</button>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="card empty-card" id="empty-open-card">
+        <p class="empty-title">All caught up</p>
+        <p class="muted">No open matched lotteries need action right now. Ask Gemini anytime to rate shows or adjust your schedule.</p>
+      </div>
+      {% endif %}
+    </section>
+
+    {% if slate.rush_today %}
+    <section class="section">
+      <div class="section-head">
+        <h2>Today's Digital Rush</h2>
+        <span class="count-pill">{{ slate.rush_today|length }}</span>
+      </div>
+      <div class="cards">
+        {% for item in slate.rush_today %}
+        {% set o = item.opportunity %}
+        <article class="card show-card" data-opp-id="{{ o.id }}">
+          <div class="card-top">
+            <div>
+              <div class="badges">
+                <span class="plat-badge">{{ o.platform.value.replace('_', ' ')|title }} Rush</span>
+              </div>
+              <h3>{{ o.show_title }}</h3>
+              <p class="meta">
+                Drops {{ o.window_open_at.astimezone(now_et.tzinfo).strftime('%I:%M %p ET') }} · Curtain {{ o.curtain_at.astimezone(now_et.tzinfo).strftime('%I:%M %p ET') }}
+              </p>
+            </div>
+            <div class="price-col">
+              <span class="price">{{ o.price_display or '$—' }}</span>
+              <span class="tix">{{ item.tickets_requested }} tix</span>
+            </div>
+          </div>
+          <div class="card-actions">
+            <a href="{{ o.entry_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-gold">Open Rush ↗</a>
+            <button class="btn btn-ok" data-entry-id="{{ o.id }}" data-entry-status="entered" type="button">✓ Got It</button>
+            <button class="btn btn-ghost" data-entry-id="{{ o.id }}" data-entry-status="skipped" type="button">Skip</button>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if slate.held_back_bd_cap %}
+    <details class="section held-details">
+      <summary class="section-head">
+        <h2>Held Back (Broadway Direct 1-Win/Slot Cap)</h2>
+        <span class="count-pill">{{ slate.held_back_bd_cap|length }}</span>
+      </summary>
+      <div class="cards">
+        {% for item in slate.held_back_bd_cap %}
+        {% set o = item.opportunity %}
+        <article class="card show-card muted-card" data-opp-id="{{ o.id }}">
+          <div class="card-top">
+            <div>
+              <h3>{{ o.show_title }}</h3>
+              <p class="meta">{{ o.curtain_at.astimezone(now_et.tzinfo).strftime('%a %b %d · %I:%M %p ET') }}</p>
+              {% for w in item.warnings %}
+              <p class="warn-note">{{ w }}</p>
+              {% endfor %}
+            </div>
+            <div class="price-col">
+              <span class="price">{{ o.price_display }}</span>
+            </div>
+          </div>
+          <div class="card-actions">
+            <a href="{{ o.entry_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">Enter Anyway ↗</a>
+            <button class="btn btn-ok" data-entry-id="{{ o.id }}" data-entry-status="entered" type="button">✓ Entered</button>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+
+    {% if slate.entered_today %}
+    <section class="section">
+      <div class="section-head">
+        <h2>Entered / Active</h2>
+        <span class="count-pill">{{ slate.entered_today|length }}</span>
+      </div>
+      <div class="entered-strip">
+        {% for item in slate.entered_today %}
+        <span class="entered-chip">✓ {{ item.opportunity.show_title }} · {{ item.opportunity.curtain_at.astimezone(now_et.tzinfo).strftime('%a %I:%M%p') }}</span>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
+
+    {% if profile.email or profile.first_name or profile.zip_code %}
+    <footer class="copy-bar" aria-label="Quick profile copy">
+      <span class="copy-label">Quick Copy:</span>
+      {% if profile.first_name or profile.last_name %}
+      <button class="copy-pill" data-copy="{{ (profile.first_name ~ ' ' ~ profile.last_name)|trim }}" type="button">Name</button>
+      {% endif %}
+      {% if profile.email %}
+      <button class="copy-pill" data-copy="{{ profile.email }}" type="button">Email</button>
+      {% endif %}
+      {% if profile.zip_code %}
+      <button class="copy-pill" data-copy="{{ profile.zip_code }}" type="button">ZIP</button>
+      {% endif %}
+      {% if profile.birth_date %}
+      <button class="copy-pill" data-copy="{{ profile.birth_date }}" type="button">DOB</button>
+      {% endif %}
+    </footer>
+    {% endif %}
+
+    {% endif %}
+  </main>
+  <script src="/static/go.js"></script>
+</body>
+</html>

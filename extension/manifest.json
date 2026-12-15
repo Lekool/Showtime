@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "CurtainCall Slate Companion",
+  "version": "0.1.0",
+  "description": "Stages matched Broadway lottery tabs and provides static profile autofill. Human completes verification & Submit.",
+  "permissions": ["tabs", "tabGroups", "storage"],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "CurtainCall Slate Companion"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://lottery.broadwaydirect.com/*",
+        "https://www.luckyseat.com/*",
+        "https://rush.telecharge.com/*",
+        "https://my.socialtoaster.com/*"
+      ],
+      "js": ["content_assist.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
