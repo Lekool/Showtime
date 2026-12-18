@@ -12,13 +12,15 @@ from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
 from curtaincall.config import Settings
 from curtaincall.db import ClaimedTicketConflictProvider, Database
+from curtaincall.mcp_server import create_mcp_server
 from curtaincall.models import (
     ET,
     AlertEventType,
@@ -37,6 +39,7 @@ from curtaincall.optimizer.engine import build_daily_slate, matches_schedule
 from curtaincall.parsers.catalog_merger import refresh_catalog
 from curtaincall.preferences.nl_parser import parse_schedule_text, summarize_policy
 from curtaincall.watchdog.classifier import classify_email, sync_alert_to_entries
+from curtaincall.web.oauth import register_oauth_routes
 from curtaincall.worker.scheduler import build_scheduler
 
 WEB_DIR = Path(__file__).parent
@@ -99,16 +102,67 @@ def _is_valid_token(candidate: str | None, secret: str) -> bool:
     return hmac.compare_digest(candidate, secret)
 
 
-def _is_authenticated(request: Request, settings: Settings) -> bool:
+def _is_authenticated(
+    request: Request, settings: Settings, db: Database | None = None
+) -> bool:
     auth_hdr = request.headers.get("Authorization", "")
     if auth_hdr.lower().startswith("bearer "):
         token = auth_hdr[7:].strip()
         if _is_valid_token(token, settings.app_secret_token):
             return True
+        if db is not None and db.verify_oauth_access_token(token):
+            return True
     cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
     if cookie_val and hmac.compare_digest(cookie_val, _session_signature(settings.app_secret_token)):
         return True
     return False
+
+
+class _MCPEndpointMiddleware:
+    """ASGI middleware securing /mcp and /mcp/ without trailing-slash redirects."""
+
+    def __init__(self, app, *, settings: Settings, db: Database, mcp_http_app) -> None:
+        self.app = app
+        self.settings = settings
+        self.db = db
+        self.mcp_http_app = mcp_http_app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope.get("type") != "http" or scope.get("path") not in ("/mcp", "/mcp/"):
+            await self.app(scope, receive, send)
+            return
+
+        if scope.get("method") == "OPTIONS":
+            resp = Response(status_code=204)
+            await resp(scope, receive, send)
+            return
+
+        request = Request(scope)
+        if not _is_authenticated(request, self.settings, self.db):
+            from curtaincall.web.oauth import compute_public_base_url
+
+            base = compute_public_base_url(request, self.settings)
+            resp = JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={
+                    "error": "unauthorized",
+                    "error_description": "Bearer token required to access Showtime MCP.",
+                },
+                headers={
+                    "WWW-Authenticate": (
+                        f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource", '
+                        'scope="showtime"'
+                    ),
+                    "Cache-Control": "no-store",
+                },
+            )
+            await resp(scope, receive, send)
+            return
+
+        normalized_scope = dict(scope)
+        normalized_scope["path"] = "/mcp"
+        normalized_scope["raw_path"] = b"/mcp"
+        await self.mcp_http_app(normalized_scope, receive, send)
 
 
 def _filter_shows(
@@ -171,6 +225,13 @@ def create_app(
     cfg = settings or Settings()
     database = db or Database(cfg.db_path)
     notif = dispatcher or NotificationDispatcher(cfg, database)
+    mcp_server = create_mcp_server(settings=cfg, db=database)
+    mcp_http_app = mcp_server.streamable_http_app(
+        streamable_http_path="/mcp",
+        json_response=True,
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -179,7 +240,8 @@ def create_app(
             sched = build_scheduler(cfg, database, notif)
             sched.start()
         try:
-            yield
+            async with mcp_server.session_manager.run():
+                yield
         finally:
             if sched is not None:
                 sched.shutdown(wait=False)
@@ -188,18 +250,35 @@ def create_app(
     app.state.settings = cfg
     app.state.db = database
     app.state.dispatcher = notif
+    app.state.mcp_server = mcp_server
 
+    app.add_middleware(
+        _MCPEndpointMiddleware,
+        settings=cfg,
+        db=database,
+        mcp_http_app=mcp_http_app,
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PUT", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Webhook-Secret"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Webhook-Secret",
+            "Accept",
+            "Mcp-Session-Id",
+            "MCP-Protocol-Version",
+            "Last-Event-ID",
+        ],
+        expose_headers=["Mcp-Session-Id"],
     )
     app.mount("/static", StaticFiles(directory=str(WEB_DIR / "static")), name="static")
+    register_oauth_routes(app, cfg, database)
 
     def require_auth(request: Request) -> None:
-        if not _is_authenticated(request, cfg):
+        if not _is_authenticated(request, cfg, database):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing authentication token",

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Authorize · Showtime MCP</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='42' fill='%23f5c451'/></svg>" />
+  <link rel="stylesheet" href="/static/go.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="marquee-dot" aria-hidden="true"></span>
+        <span>Showtime</span>
+        <span class="badge-sub">OAuth 2.1</span>
+      </div>
+    </header>
+
+    <section class="card auth-card">
+      <h1>Authorize {{ client_name }}</h1>
+      <p class="muted">
+        Grant <strong>{{ client_name }}</strong> access to your Showtime Broadway concierge
+        (<code>scope: {{ scope }}</code>) so it can read/manage your wishlist, schedules, and slate.
+      </p>
+      {% if error_message %}
+      <div class="alert-inline">{{ error_message }}</div>
+      {% endif %}
+      <form method="post" action="/oauth/authorize" class="auth-form">
+        <input type="hidden" name="client_id" value="{{ client_id }}" />
+        <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}" />
+        <input type="hidden" name="state" value="{{ state }}" />
+        <input type="hidden" name="code_challenge" value="{{ code_challenge }}" />
+        <input type="hidden" name="code_challenge_method" value="{{ code_challenge_method }}" />
+        <input type="hidden" name="scope" value="{{ scope }}" />
+        <input type="hidden" name="resource" value="{{ resource }}" />
+        <input
+          type="password"
+          name="app_token"
+          placeholder="Enter your APP_SECRET_TOKEN"
+          autocomplete="current-password"
+          autofocus
+        />
+        <div class="card-actions">
+          <button type="submit" name="decision" value="approve" class="btn btn-gold">
+            Approve &amp; Connect
+          </button>
+          <button type="submit" name="decision" value="deny" class="btn btn-ghost">
+            Cancel
+          </button>
+        </div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

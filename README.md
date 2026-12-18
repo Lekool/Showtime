@@ -80,6 +80,30 @@ docker run --rm -v showtime_curtaincall_data:/data -v "$PWD":/backup alpine cp /
 
 ---
 
+## Connect from Gemini (Web & iOS App)
+
+Showtime exposes a hosted Streamable HTTP MCP server at `https://<your-vps>.<tailnet>.ts.net/mcp` with full OAuth 2.1 + PKCE (`S256`) and Dynamic Client Registration (RFC 7591):
+
+1. Open [gemini.google.com](https://gemini.google.com) on desktop or mobile web (requires US, 18+, personal Google account with Keep Activity enabled).
+2. Go to **Settings → Connected Apps → Custom apps → Add a custom app**.
+3. Enter your Tailscale Funnel MCP URL: `https://<your-vps>.<tailnet>.ts.net/mcp`.
+4. Approve the OAuth consent page using your `APP_SECRET_TOKEN` (from `/opt/showtime/.env` on your VPS).
+5. Use `@Showtime` directly in the **Gemini iOS app** (or web) to check your daily slate, update schedule preferences/blackout dates, adjust show tiers, or check your ticket ledger.
+
+---
+
+## Connect from Antigravity (iOS App & Web)
+
+This repository includes [`.agents/skills/showtime/SKILL.md`](.agents/skills/showtime/SKILL.md) so Antigravity Remote Agents can query and update your Showtime server directly from **antigravity.google.com** or the **iOS Antigravity app**:
+
+1. Open your project settings in Antigravity (**Project Settings → Environment**).
+2. Add two secrets/variables:
+   - `SHOWTIME_URL`: `https://<your-vps>.<tailnet>.ts.net`
+   - `SHOWTIME_API_TOKEN`: your `APP_SECRET_TOKEN`
+3. Start a prompt in the iOS Antigravity app referencing the Showtime repo and ask it to update preferences or check today's slate.
+
+---
+
 ## Development & Tests
 
 ```bash

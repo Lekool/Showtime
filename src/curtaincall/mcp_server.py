@@ -1,4 +1,4 @@
-"""FastMCP server exposing CurtainCall as a conversational Gemini frontend."""
+"""FastMCP server exposing CurtainCall/Showtime as a conversational Gemini & Antigravity frontend."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 import click
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 from curtaincall.config import Settings
 from curtaincall.db import ClaimedTicketConflictProvider, Database
@@ -62,7 +63,6 @@ def _resolve_show_slug(
     if len(substr) == 1:
         return (substr[0].slug, [substr[0].title])
     if len(substr) > 1:
-        # Prefer prefix match if unambiguous
         prefix = [s for s in substr if s.title.lower().startswith(query.strip().lower())]
         if len(prefix) == 1:
             return (prefix[0].slug, [prefix[0].title])
@@ -91,8 +91,12 @@ def create_mcp_server(
     )
     database = None if remote else (db or Database(cfg.db_path))
 
+    read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
+    state_update = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
+
     mcp = MCPServer(
-        "curtaincall",
+        "showtime",
+        title="Showtime Broadway Concierge",
         instructions=(
             "You are the user's compliant Broadway Lottery & Rush concierge. "
             "Use these tools to manage show ratings, natural-language schedules, "
@@ -101,7 +105,7 @@ def create_mcp_server(
         ),
     )
 
-    @mcp.tool()
+    @mcp.tool(annotations=state_update)
     async def set_schedule_preferences(preference_text: str) -> dict[str, Any]:
         """Compile natural-language schedule rules (days, matinee/evening, price cap, tickets, blackouts) and save them."""
         if remote:
@@ -127,7 +131,7 @@ def create_mcp_server(
             "policy": policy.model_dump(mode="json"),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=state_update)
     async def add_blackout_dates(
         start_date: str, end_date: str, reason: str = ""
     ) -> dict[str, Any]:
@@ -153,7 +157,7 @@ def create_mcp_server(
             "summary_pills": summarize_policy(policy),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=state_update)
     async def set_show_tier(
         show_query: str,
         tier: str,
@@ -213,7 +217,7 @@ def create_mcp_server(
             "preference": pref.model_dump(mode="json"),
         }
 
-    @mcp.tool()
+    @mcp.tool(annotations=read_only)
     async def list_shows(filter_mode: str = "all") -> dict[str, Any]:
         """List Broadway shows. filter_mode: 'all', 'unrated', 'wishlist', 'closing_soon', or 'new_discoveries'."""
         if remote:
@@ -259,7 +263,7 @@ def create_mcp_server(
             )
         return {"count": len(rows), "shows": rows}
 
-    @mcp.tool()
+    @mcp.tool(annotations=read_only)
     async def get_todays_action_slate() -> dict[str, Any]:
         """Return today's matched open lotteries, held-back BD cap items, digital rush drops, active win alerts, and /go link."""
         go_link = f"{cfg.public_base_url.rstrip('/')}/go"
@@ -282,7 +286,7 @@ def create_mcp_server(
         data["go_url"] = go_link
         return data
 
-    @mcp.tool()
+    @mcp.tool(annotations=state_update)
     async def set_entrant_profile(
         first_name: str,
         last_name: str,
@@ -307,7 +311,7 @@ def create_mcp_server(
         saved = database.save_profile(profile)
         return {"ok": True, "profile": saved.model_dump(mode="json")}
 
-    @mcp.tool()
+    @mcp.tool(annotations=state_update)
     async def mark_entry_status(opportunity_id: str, status: str) -> dict[str, Any]:
         """Mark an opportunity as 'entered', 'skipped', or 'claimed'."""
         if status not in ("entered", "skipped", "claimed", "pending"):
@@ -335,7 +339,7 @@ def create_mcp_server(
         database.record_entry(rec)
         return {"ok": True, "entry": rec.model_dump(mode="json")}
 
-    @mcp.tool()
+    @mcp.tool(annotations=state_update)
     async def refresh_broadway_catalog() -> dict[str, Any]:
         """Fetch latest live Broadway shows, schedules, closing dates, and flash draws."""
         if remote:
@@ -347,7 +351,7 @@ def create_mcp_server(
         )
         return diff.model_dump(mode="json")
 
-    @mcp.tool()
+    @mcp.tool(annotations=read_only)
     async def get_ticket_ledger() -> dict[str, Any]:
         """Return entry totals, win rate, claim latency, forfeits count, and estimated savings vs retail."""
         if remote:

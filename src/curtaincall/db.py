@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -179,6 +180,39 @@ CREATE TABLE IF NOT EXISTS parser_runs (
     ok INTEGER NOT NULL,
     items_count INTEGER NOT NULL DEFAULT 0,
     message TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    client_secret_hash TEXT,
+    client_name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    token_endpoint_auth_method TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    code_challenge_method TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    resource TEXT,
+    expires_at TEXT NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    access_token_hash TEXT UNIQUE NOT NULL,
+    refresh_token_hash TEXT UNIQUE NOT NULL,
+    scope TEXT NOT NULL,
+    access_expires_at TEXT NOT NULL,
+    refresh_expires_at TEXT NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
 );
 """
 
@@ -936,3 +970,215 @@ class Database:
                 key=lambda x: (-x.claimed, -x.entries, x.show_title),
             ),
         )
+
+    # --- OAuth 2.1 (Gemini Custom Apps / Remote MCP) ---
+
+    @staticmethod
+    def _sha256_hex(raw: str) -> str:
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def save_oauth_client(
+        self,
+        *,
+        client_id: str,
+        client_secret: str | None,
+        client_name: str,
+        redirect_uris: list[str],
+        token_endpoint_auth_method: str,
+    ) -> None:
+        now_iso = datetime.now(UTC).isoformat()
+        secret_hash = self._sha256_hex(client_secret) if client_secret else None
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO oauth_clients (
+                    client_id, client_secret_hash, client_name, redirect_uris,
+                    token_endpoint_auth_method, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(client_id) DO UPDATE SET
+                    client_secret_hash = excluded.client_secret_hash,
+                    client_name = excluded.client_name,
+                    redirect_uris = excluded.redirect_uris,
+                    token_endpoint_auth_method = excluded.token_endpoint_auth_method
+                """,
+                (
+                    client_id,
+                    secret_hash,
+                    client_name,
+                    json.dumps(redirect_uris),
+                    token_endpoint_auth_method,
+                    now_iso,
+                ),
+            )
+
+    def get_oauth_client(self, client_id: str) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM oauth_clients WHERE client_id = ?", (client_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "client_id": row["client_id"],
+            "client_secret_hash": row["client_secret_hash"],
+            "client_name": row["client_name"],
+            "redirect_uris": json.loads(row["redirect_uris"]),
+            "token_endpoint_auth_method": row["token_endpoint_auth_method"],
+        }
+
+    def save_oauth_code(
+        self,
+        *,
+        code: str,
+        client_id: str,
+        redirect_uri: str,
+        code_challenge: str,
+        code_challenge_method: str,
+        scope: str,
+        resource: str | None,
+        expires_at: datetime,
+    ) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO oauth_codes (
+                    code_hash, client_id, redirect_uri, code_challenge,
+                    code_challenge_method, scope, resource, expires_at, used
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                """,
+                (
+                    self._sha256_hex(code),
+                    client_id,
+                    redirect_uri,
+                    code_challenge,
+                    code_challenge_method,
+                    scope,
+                    resource,
+                    ensure_utc(expires_at).isoformat(),
+                ),
+            )
+
+    def consume_oauth_code(self, code: str) -> dict | None:
+        code_hash = self._sha256_hex(code)
+        now = datetime.now(UTC)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM oauth_codes WHERE code_hash = ?", (code_hash,)
+            ).fetchone()
+            if row is None or row["used"]:
+                return None
+            exp = _parse_dt(row["expires_at"])
+            if exp is None or exp <= now:
+                return None
+            cur = conn.execute(
+                "UPDATE oauth_codes SET used = 1 WHERE code_hash = ? AND used = 0",
+                (code_hash,),
+            )
+            if cur.rowcount != 1:
+                return None
+        return {
+            "client_id": row["client_id"],
+            "redirect_uri": row["redirect_uri"],
+            "code_challenge": row["code_challenge"],
+            "code_challenge_method": row["code_challenge_method"],
+            "scope": row["scope"],
+            "resource": row["resource"],
+        }
+
+    def save_oauth_token(
+        self,
+        *,
+        client_id: str,
+        access_token: str,
+        refresh_token: str,
+        scope: str,
+        access_expires_at: datetime,
+        refresh_expires_at: datetime,
+    ) -> None:
+        now_iso = datetime.now(UTC).isoformat()
+        token_id = hashlib.sha256(f"{client_id}|{access_token}".encode()).hexdigest()[:16]
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO oauth_tokens (
+                    token_id, client_id, access_token_hash, refresh_token_hash,
+                    scope, access_expires_at, refresh_expires_at, revoked, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    token_id,
+                    client_id,
+                    self._sha256_hex(access_token),
+                    self._sha256_hex(refresh_token),
+                    scope,
+                    ensure_utc(access_expires_at).isoformat(),
+                    ensure_utc(refresh_expires_at).isoformat(),
+                    now_iso,
+                ),
+            )
+
+    def verify_oauth_access_token(self, raw_token: str) -> bool:
+        if not raw_token:
+            return False
+        token_hash = self._sha256_hex(raw_token)
+        now = datetime.now(UTC)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT access_expires_at, revoked FROM oauth_tokens WHERE access_token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        if row is None or row["revoked"]:
+            return False
+        exp = _parse_dt(row["access_expires_at"])
+        return exp is not None and exp > now
+
+    def rotate_access_keep_refresh(
+        self,
+        *,
+        refresh_token: str,
+        new_access_token: str,
+        new_access_expires_at: datetime,
+        new_refresh_expires_at: datetime,
+    ) -> str | None:
+        """Issue new access token while preserving the same refresh token (persistent linking)."""
+        ref_hash = self._sha256_hex(refresh_token)
+        now = datetime.now(UTC)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT token_id, scope, refresh_expires_at, revoked FROM oauth_tokens WHERE refresh_token_hash = ?",
+                (ref_hash,),
+            ).fetchone()
+            if row is None or row["revoked"]:
+                return None
+            ref_exp = _parse_dt(row["refresh_expires_at"])
+            if ref_exp is None or ref_exp <= now:
+                return None
+            conn.execute(
+                """
+                UPDATE oauth_tokens
+                SET access_token_hash = ?, access_expires_at = ?, refresh_expires_at = ?
+                WHERE token_id = ?
+                """,
+                (
+                    self._sha256_hex(new_access_token),
+                    ensure_utc(new_access_expires_at).isoformat(),
+                    ensure_utc(new_refresh_expires_at).isoformat(),
+                    row["token_id"],
+                ),
+            )
+        return str(row["scope"])
+
+    def revoke_oauth_token(self, raw_token: str) -> bool:
+        if not raw_token:
+            return False
+        h = self._sha256_hex(raw_token)
+        with self.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE oauth_tokens SET revoked = 1
+                WHERE access_token_hash = ? OR refresh_token_hash = ?
+                """,
+                (h, h),
+            )
+        return cur.rowcount > 0
+
