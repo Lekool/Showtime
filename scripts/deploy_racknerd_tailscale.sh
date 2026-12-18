@@ -167,17 +167,10 @@ curl -sf -X POST http://127.0.0.1:8000/api/v1/catalog/refresh \
   echo "Note: initial catalog refresh returned a warning; scheduler will retry automatically."
 
 log "Enabling Tailscale Funnel (HTTPS -> 127.0.0.1:8000)"
-set +e
-FUNNEL_OUT="$($SUDO tailscale funnel --bg 8000 2>&1)"
-FUNNEL_RC=$?
-set -e
-if [[ $FUNNEL_RC -ne 0 ]]; then
-  echo "$FUNNEL_OUT"
+if ! $SUDO tailscale funnel --bg 8000; then
   echo ""
   echo "If Tailscale asked you to enable Funnel on your tailnet (or printed an approval URL),"
   echo "open that link in your browser, then run: $SUDO tailscale funnel --bg 8000"
-else
-  echo "$FUNNEL_OUT"
 fi
 
 cat <<EOF
