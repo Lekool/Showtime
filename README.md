@@ -54,6 +54,32 @@ CurtainCall tracks live Broadway digital lotteries, same-day Digital Rush drops,
 
 ---
 
+## Deploy on Ubuntu VPS + Tailscale Funnel (RackNerd)
+
+Ideal when sharing a VPS with existing projects: Showtime installs cleanly in `/opt/showtime`, binds strictly to `127.0.0.1:8000`, persists SQLite in a named Docker volume (`curtaincall_data`), and exposes HTTPS automatically at `https://<machine>.<tailnet>.ts.net` via Tailscale Funnel (zero open public ports).
+
+**One-time Tailscale prerequisite:** In the [Tailscale DNS settings](https://login.tailscale.com/admin/dns), ensure **MagicDNS** and **HTTPS Certificates** are enabled.
+
+Run on your Ubuntu 24.04 VPS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Lekool/Showtime/main/scripts/deploy_racknerd_tailscale.sh | bash
+```
+
+**Update later:**
+
+```bash
+cd /opt/showtime && git pull --ff-only && docker compose up -d --build
+```
+
+**Back up SQLite database:**
+
+```bash
+docker run --rm -v showtime_curtaincall_data:/data -v "$PWD":/backup alpine cp /data/curtaincall.db /backup/curtaincall-backup.db
+```
+
+---
+
 ## Development & Tests
 
 ```bash

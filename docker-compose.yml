@@ -4,15 +4,18 @@ services:
     container_name: curtaincall
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
     env_file:
       - .env
     environment:
       DB_PATH: /app/data/curtaincall.db
     volumes:
-      - ./data:/app/data
+      - curtaincall_data:/app/data
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+volumes:
+  curtaincall_data:
